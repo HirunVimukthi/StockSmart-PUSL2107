@@ -1,10 +1,11 @@
 import base64
 import hashlib
 import os
+import re
 import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Optional
+from typing import Literal, Optional
 
 import bcrypt
 from cryptography.fernet import Fernet, InvalidToken
@@ -198,6 +199,15 @@ class CheckoutItem(BaseModel):
 class CheckoutRequest(BaseModel):
     customer_id: Optional[int] = None
     items: list[CheckoutItem]
+
+
+class OnlineOrderRequest(BaseModel):
+    customer_id: Optional[int] = None
+    items: list[CheckoutItem]
+
+
+class OrderStatusRequest(BaseModel):
+    status: Literal["pending", "packed", "dispatched"]
 
 
 class StockAdjustRequest(BaseModel):
@@ -477,11 +487,145 @@ def checkout(
     return {"order_id": order_id, "status": "paid", "total_amount": round(total, 2)}
 
 
+@app.post("/api/orders")
+def create_online_order(
+    request: OnlineOrderRequest,
+    db: sqlite3.Connection = Depends(get_db),
+    user=Depends(require_roles("customer", "admin")),
+):
+    if not request.items:
+        raise HTTPException(status_code=400, detail="Order must contain at least one item")
+
+    customer_id = user["id"] if user["role"] == "customer" else request.customer_id
+    if customer_id is not None:
+        customer = db.execute(
+            "SELECT id, role FROM users WHERE id=?", (customer_id,)
+        ).fetchone()
+        if customer is None or customer["role"] != "customer":
+            raise HTTPException(status_code=404, detail="Customer not found")
+
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        total = 0.0
+        items = []
+        products_by_sku = {}
+        quantities_by_sku = {}
+
+        for item in request.items:
+            sku = item.sku.upper()
+            product = products_by_sku.get(sku)
+            if product is None:
+                product = db.execute(
+                    "SELECT * FROM products WHERE sku=?", (sku,)
+                ).fetchone()
+                if product is None:
+                    raise HTTPException(status_code=404, detail=f"Unknown SKU: {item.sku}")
+                products_by_sku[sku] = product
+            items.append((product, item.quantity))
+            quantities_by_sku[sku] = quantities_by_sku.get(sku, 0) + item.quantity
+            total += product["unit_price"] * item.quantity
+
+        for sku, quantity in quantities_by_sku.items():
+            if products_by_sku[sku]["stock_qty"] < quantity:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Insufficient stock for {sku}",
+                )
+
+        cursor = db.execute(
+            """
+            INSERT INTO orders (customer_id, order_type, status, total_amount)
+            VALUES (?, 'online', 'pending', ?)
+            """,
+            (customer_id, total),
+        )
+        order_id = cursor.lastrowid
+
+        for product, quantity in items:
+            db.execute(
+                "INSERT INTO order_items (order_id, sku, quantity) VALUES (?, ?, ?)",
+                (order_id, product["sku"], quantity),
+            )
+
+        for sku, quantity in quantities_by_sku.items():
+            product = products_by_sku[sku]
+            new_stock = product["stock_qty"] - quantity
+            db.execute(
+                "UPDATE products SET stock_qty=? WHERE sku=?",
+                (new_stock, sku),
+            )
+            db.execute(
+                """
+                INSERT INTO audit_logs
+                    (user_id, action, sku, qty_change, flagged_anomaly)
+                VALUES (?, 'online order', ?, ?, 0)
+                """,
+                (user["id"], sku, -quantity),
+            )
+
+            if new_stock < product["reorder_threshold"]:
+                supplier = db.execute(
+                    "SELECT id FROM suppliers ORDER BY id LIMIT 1"
+                ).fetchone()
+                if supplier is None:
+                    raise HTTPException(
+                        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                        detail="No supplier is available to create a purchase quote",
+                    )
+                db.execute(
+                    """
+                    INSERT INTO purchase_quotes (sku, supplier_id, requested_qty, status)
+                    SELECT ?, ?, ?, 'pending'
+                    WHERE NOT EXISTS (
+                        SELECT 1 FROM purchase_quotes
+                        WHERE sku=? AND status='pending'
+                    )
+                    """,
+                    (
+                        sku,
+                        supplier["id"],
+                        max(product["reorder_threshold"] * 2 - new_stock, 1),
+                        sku,
+                    ),
+                )
+
+    return {
+        "order_id": order_id,
+        "status": "pending",
+        "total_amount": round(total, 2),
+    }
+
+
+@app.patch("/api/orders/{order_id}/status")
+def update_order_status(
+    order_id: int,
+    request: OrderStatusRequest,
+    db: sqlite3.Connection = Depends(get_db),
+    user=Depends(require_roles("warehouse", "admin")),
+):
+    order = db.execute(
+        "SELECT id, status FROM orders WHERE id=?", (order_id,)
+    ).fetchone()
+    if order is None:
+        raise HTTPException(status_code=404, detail="Order not found")
+
+    next_status = {"pending": "packed", "packed": "dispatched"}.get(order["status"])
+    if request.status != next_status:
+        raise HTTPException(status_code=400, detail="Invalid order status transition")
+
+    db.execute(
+        "UPDATE orders SET status=? WHERE id=?",
+        (request.status, order_id),
+    )
+    db.commit()
+    return {"order_id": order_id, "status": request.status}
+
+
 @app.get("/api/orders/pick-route/{order_id}")
 def pick_route(
     order_id: int,
     db: sqlite3.Connection = Depends(get_db),
-    user=Depends(require_roles("admin", "manager", "warehouse")),
+    user=Depends(require_roles("admin", "warehouse")),
 ):
     order = db.execute("SELECT * FROM orders WHERE id=?", (order_id,)).fetchone()
     if not order:
@@ -492,10 +636,19 @@ def pick_route(
         FROM order_items oi
         JOIN products p ON p.sku=oi.sku
         WHERE oi.order_id=?
-        ORDER BY p.shelf_location ASC, oi.sku ASC
         """,
         (order_id,),
     ).fetchall()
+    rows = sorted(
+        rows,
+        key=lambda row: (
+            tuple(
+                (1, int(part)) if part.isdigit() else (0, part.casefold())
+                for part in re.split(r"(\d+)", row["shelf_location"])
+            ),
+            row["sku"],
+        ),
+    )
     return {
         "order_id": order_id,
         "status": order["status"],
