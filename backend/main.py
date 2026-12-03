@@ -534,7 +534,7 @@ def list_quotes(
         """
         SELECT q.*, s.name AS supplier_name
         FROM purchase_quotes q
-        JOIN suppliers s ON s.id=q.supplier_id
+        LEFT JOIN suppliers s ON s.id=q.supplier_id
         ORDER BY q.created_at DESC, q.id DESC
         """
     ).fetchall()
@@ -547,15 +547,32 @@ def approve_quote(
     db: sqlite3.Connection = Depends(get_db),
     user=Depends(require_roles("admin", "manager")),
 ):
-    quote = db.execute("SELECT * FROM purchase_quotes WHERE id=?", (quote_id,)).fetchone()
-    if not quote:
-        raise HTTPException(status_code=404, detail="Quote not found")
-    db.execute("UPDATE purchase_quotes SET status='approved' WHERE id=?", (quote_id,))
-    db.execute(
-        "INSERT INTO audit_logs (user_id, action, sku, qty_change, flagged_anomaly) VALUES (?, 'purchase quote approved', ?, 0, 0)",
-        (user["id"], quote["sku"]),
-    )
-    db.commit()
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        quote = db.execute(
+            "SELECT * FROM purchase_quotes WHERE id=?", (quote_id,)
+        ).fetchone()
+        if not quote:
+            raise HTTPException(status_code=404, detail="Quote not found")
+        if quote["status"] == "approved":
+            return {"id": quote_id, "status": "approved"}
+        if quote["status"] != "pending":
+            raise HTTPException(status_code=409, detail="Quote cannot be approved")
+
+        updated = db.execute(
+            "UPDATE products SET stock_qty=stock_qty + ? WHERE sku=?",
+            (quote["requested_qty"], quote["sku"]),
+        )
+        if updated.rowcount == 0:
+            raise HTTPException(status_code=404, detail="Quoted product not found")
+        db.execute(
+            "UPDATE purchase_quotes SET status='approved' WHERE id=?",
+            (quote_id,),
+        )
+        db.execute(
+            "INSERT INTO audit_logs (user_id, action, sku, qty_change, flagged_anomaly) VALUES (?, 'purchase quote approved', ?, ?, 0)",
+            (user["id"], quote["sku"], quote["requested_qty"]),
+        )
     return {"id": quote_id, "status": "approved"}
 
 
