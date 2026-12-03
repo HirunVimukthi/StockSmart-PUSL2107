@@ -303,9 +303,33 @@ def toggle_user_lock(
 
 
 @app.get("/api/products")
-def list_products(db: sqlite3.Connection = Depends(get_db)):
-    rows = db.execute("SELECT * FROM products ORDER BY category, name").fetchall()
-    return [dict(row) for row in rows]
+def list_products(
+    search: Optional[str] = None,
+    category: Optional[str] = None,
+    db: sqlite3.Connection = Depends(get_db),
+):
+    conditions = []
+    parameters = []
+    if search and search.strip():
+        search_pattern = f"%{search.strip().lower()}%"
+        conditions.append("(LOWER(name) LIKE ? OR LOWER(sku) LIKE ?)")
+        parameters.extend((search_pattern, search_pattern))
+    if category and category.strip():
+        conditions.append("LOWER(category) = ?")
+        parameters.append(category.strip().lower())
+
+    query = "SELECT * FROM products"
+    if conditions:
+        query += " WHERE " + " AND ".join(conditions)
+    query += " ORDER BY category, name"
+    rows = db.execute(query, parameters).fetchall()
+    return [
+        {
+            **dict(row),
+            "low_stock": row["stock_qty"] < row["reorder_threshold"],
+        }
+        for row in rows
+    ]
 
 
 @app.get("/api/suppliers")
