@@ -1,6 +1,7 @@
 import base64
 import hashlib
 import os
+import re
 import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -629,10 +630,19 @@ def pick_route(
         FROM order_items oi
         JOIN products p ON p.sku=oi.sku
         WHERE oi.order_id=?
-        ORDER BY p.shelf_location ASC, oi.sku ASC
         """,
         (order_id,),
     ).fetchall()
+    rows = sorted(
+        rows,
+        key=lambda row: (
+            tuple(
+                (1, int(part)) if part.isdigit() else (0, part.casefold())
+                for part in re.split(r"(\d+)", row["shelf_location"])
+            ),
+            row["sku"],
+        ),
+    )
     return {
         "order_id": order_id,
         "status": order["status"],
