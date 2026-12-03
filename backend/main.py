@@ -397,37 +397,66 @@ def checkout(
     if not request.items:
         raise HTTPException(status_code=400, detail="Checkout must contain at least one item")
 
-    total = 0.0
-    checked_items = []
-    for item in request.items:
-        product = db.execute("SELECT * FROM products WHERE sku=?", (item.sku.upper(),)).fetchone()
-        if not product:
-            raise HTTPException(status_code=404, detail=f"Unknown SKU: {item.sku}")
-        if product["stock_qty"] < item.quantity:
-            raise HTTPException(status_code=400, detail=f"Insufficient stock for {item.sku}")
-        total += product["unit_price"] * item.quantity
-        checked_items.append((product, item.quantity))
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        total = 0.0
+        checked_items = []
+        products_by_sku = {}
+        quantities_by_sku = {}
+        for item in request.items:
+            sku = item.sku.upper()
+            product = products_by_sku.get(sku)
+            if product is None:
+                product = db.execute(
+                    "SELECT * FROM products WHERE sku=?", (sku,)
+                ).fetchone()
+                if not product:
+                    raise HTTPException(status_code=404, detail=f"Unknown SKU: {item.sku}")
+                products_by_sku[sku] = product
+            checked_items.append((product, item.quantity))
+            quantities_by_sku[sku] = quantities_by_sku.get(sku, 0) + item.quantity
+            total += product["unit_price"] * item.quantity
 
-    cursor = db.execute(
-        "INSERT INTO orders (customer_id, order_type, status, total_amount) VALUES (?, 'sale', 'paid', ?)",
-        (request.customer_id, total),
-    )
-    order_id = cursor.lastrowid
+        for sku, quantity in quantities_by_sku.items():
+            product = products_by_sku[sku]
+            if product["stock_qty"] < quantity:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Insufficient stock for {sku}",
+                )
 
-    for product, quantity in checked_items:
-        db.execute(
-            "INSERT INTO order_items (order_id, sku, quantity) VALUES (?, ?, ?)",
-            (order_id, product["sku"], quantity),
+        cursor = db.execute(
+            "INSERT INTO orders (customer_id, order_type, status, total_amount) VALUES (?, 'sale', 'paid', ?)",
+            (request.customer_id, total),
         )
-        new_stock = product["stock_qty"] - quantity
-        db.execute("UPDATE products SET stock_qty=? WHERE sku=?", (new_stock, product["sku"]))
-        db.execute(
-            "INSERT INTO audit_logs (user_id, action, sku, qty_change, flagged_anomaly) VALUES (?, 'pos checkout', ?, ?, 0)",
-            (user["id"], product["sku"], -quantity),
-        )
-        if new_stock < product["reorder_threshold"]:
-            supplier = db.execute("SELECT id FROM suppliers ORDER BY id LIMIT 1").fetchone()
-            if supplier:
+        order_id = cursor.lastrowid
+
+        for product, quantity in checked_items:
+            db.execute(
+                "INSERT INTO order_items (order_id, sku, quantity) VALUES (?, ?, ?)",
+                (order_id, product["sku"], quantity),
+            )
+            db.execute(
+                "INSERT INTO audit_logs (user_id, action, sku, qty_change, flagged_anomaly) VALUES (?, 'pos checkout', ?, ?, 0)",
+                (user["id"], product["sku"], -quantity),
+            )
+
+        for sku, quantity in quantities_by_sku.items():
+            product = products_by_sku[sku]
+            new_stock = product["stock_qty"] - quantity
+            db.execute(
+                "UPDATE products SET stock_qty=? WHERE sku=?",
+                (new_stock, sku),
+            )
+            if new_stock < product["reorder_threshold"]:
+                supplier = db.execute(
+                    "SELECT id FROM suppliers ORDER BY id LIMIT 1"
+                ).fetchone()
+                if not supplier:
+                    raise HTTPException(
+                        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                        detail="No supplier is available to create a purchase quote",
+                    )
                 db.execute(
                     """
                     INSERT INTO purchase_quotes (sku, supplier_id, requested_qty, status)
@@ -438,13 +467,13 @@ def checkout(
                     )
                     """,
                     (
-                        product["sku"],
+                        sku,
                         supplier["id"],
                         max(product["reorder_threshold"] * 2 - new_stock, 1),
-                        product["sku"],
+                        sku,
                     ),
                 )
-    db.commit()
+
     return {"order_id": order_id, "status": "paid", "total_amount": round(total, 2)}
 
 
