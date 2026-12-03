@@ -1,0 +1,592 @@
+{
+  "info": {
+    "_postman_id": "3f9f4ed6-51b0-43d1-b567-c9bb28ba6fc4",
+    "name": "StockSmart API - Login, POS, Pick Route & RBAC",
+    "description": "Smoke tests for authentication, product listing, POS checkout, natural shelf-location route ordering, and role-based 403 responses. Uses the development test accounts documented in README.md.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://127.0.0.1:8000"
+    },
+    {
+      "key": "managerToken",
+      "value": ""
+    },
+    {
+      "key": "cashierToken",
+      "value": ""
+    },
+    {
+      "key": "warehouseToken",
+      "value": ""
+    },
+    {
+      "key": "customerToken",
+      "value": ""
+    },
+    {
+      "key": "orderId",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "Login - Manager",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"manager@stocksmart.local\",\n  \"password\": \"manager123\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/login",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "login"
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Manager login succeeds\", function () {",
+              "  pm.response.to.have.status(200);",
+              "  const body = pm.response.json();",
+              "  pm.expect(body.role).to.eql(\"manager\");",
+              "  pm.expect(body.token).to.be.a(\"string\").and.not.empty;",
+              "  pm.collectionVariables.set(\"managerToken\", body.token);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Create Product - A2",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Authorization",
+            "value": "Bearer {{managerToken}}"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"sku\": \"PICK-A2\",\n  \"name\": \"Pick Test A2\",\n  \"category\": \"Postman Test\",\n  \"stock_qty\": 4,\n  \"reorder_threshold\": 0,\n  \"shelf_location\": \"A2\",\n  \"unit_price\": 1.0\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/products",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "products"
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Product A1 created\", function () {",
+              "  pm.response.to.have.status(200);",
+              "  pm.expect(pm.response.json().sku).to.eql(\"PICK-A2\");",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Create Product - A4",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Authorization",
+            "value": "Bearer {{managerToken}}"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"sku\": \"PICK-A4\",\n  \"name\": \"Pick Test A4\",\n  \"category\": \"Postman Test\",\n  \"stock_qty\": 4,\n  \"reorder_threshold\": 0,\n  \"shelf_location\": \"A4\",\n  \"unit_price\": 1.0\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/products",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "products"
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Product A4 created\", function () {",
+              "  pm.response.to.have.status(200);",
+              "  pm.expect(pm.response.json().sku).to.eql(\"PICK-A4\");",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Create Product - A10",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Authorization",
+            "value": "Bearer {{managerToken}}"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"sku\": \"PICK-A10\",\n  \"name\": \"Pick Test A10\",\n  \"category\": \"Postman Test\",\n  \"stock_qty\": 4,\n  \"reorder_threshold\": 0,\n  \"shelf_location\": \"A10\",\n  \"unit_price\": 1.0\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/products",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "products"
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Product A10 created\", function () {",
+              "  pm.response.to.have.status(200);",
+              "  pm.expect(pm.response.json().sku).to.eql(\"PICK-A10\");",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Create Product - B2",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Authorization",
+            "value": "Bearer {{managerToken}}"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"sku\": \"PICK-B2\",\n  \"name\": \"Pick Test B2\",\n  \"category\": \"Postman Test\",\n  \"stock_qty\": 4,\n  \"reorder_threshold\": 0,\n  \"shelf_location\": \"B2\",\n  \"unit_price\": 1.0\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/products",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "products"
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Product B2 created\", function () {",
+              "  pm.response.to.have.status(200);",
+              "  pm.expect(pm.response.json().sku).to.eql(\"PICK-B2\");",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "List Products",
+      "request": {
+        "method": "GET",
+        "url": {
+          "raw": "{{baseUrl}}/api/products",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "products"
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Product list includes test SKUs\", function () {",
+              "  pm.response.to.have.status(200);",
+              "  const skus = pm.response.json().map(function (product) { return product.sku; });",
+              "  [\"PICK-A2\", \"PICK-A4\", \"PICK-A10\", \"PICK-B2\"].forEach(function (sku) {",
+              "    pm.expect(skus).to.include(sku);",
+              "  });",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Login - Cashier",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"cashier@stocksmart.local\",\n  \"password\": \"cashier123\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/login",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "login"
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Cashier login succeeds\", function () {",
+              "  pm.response.to.have.status(200);",
+              "  const body = pm.response.json();",
+              "  pm.expect(body.role).to.eql(\"cashier\");",
+              "  pm.expect(body.token).to.be.a(\"string\").and.not.empty;",
+              "  pm.collectionVariables.set(\"cashierToken\", body.token);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "POS Checkout",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Authorization",
+            "value": "Bearer {{cashierToken}}"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"items\": [\n    { \"sku\": \"PICK-A10\", \"quantity\": 1 },\n    { \"sku\": \"PICK-B2\", \"quantity\": 1 },\n    { \"sku\": \"PICK-A4\", \"quantity\": 1 },\n    { \"sku\": \"PICK-A2\", \"quantity\": 1 }\n  ]\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/pos/checkout",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "pos",
+            "checkout"
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"POS checkout creates a paid order\", function () {",
+              "  pm.response.to.have.status(200);",
+              "  const body = pm.response.json();",
+              "  pm.expect(body.status).to.eql(\"paid\");",
+              "  pm.expect(body.total_amount).to.eql(4);",
+              "  pm.collectionVariables.set(\"orderId\", body.order_id);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Login - Warehouse",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"warehouse@stocksmart.local\",\n  \"password\": \"warehouse123\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/login",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "login"
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Warehouse login succeeds\", function () {",
+              "  pm.response.to.have.status(200);",
+              "  const body = pm.response.json();",
+              "  pm.expect(body.role).to.eql(\"warehouse\");",
+              "  pm.expect(body.token).to.be.a(\"string\").and.not.empty;",
+              "  pm.collectionVariables.set(\"warehouseToken\", body.token);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Get Pick Route - Natural Shelf Order",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{warehouseToken}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/api/orders/pick-route/{{orderId}}",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "orders",
+            "pick-route",
+            "{{orderId}}"
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Pick route is naturally sorted by shelf location\", function () {",
+              "  pm.response.to.have.status(200);",
+              "  const body = pm.response.json();",
+              "  pm.expect(body.route.map(function (item) { return item.shelf_location; }))",
+              "    .to.eql([\"A2\", \"A4\", \"A10\", \"B2\"]);",
+              "  pm.expect(body.route.map(function (item) { return item.sku; }))",
+              "    .to.eql([\"PICK-A2\", \"PICK-A4\", \"PICK-A10\", \"PICK-B2\"]);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Login - Customer",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"customer@stocksmart.local\",\n  \"password\": \"customer123\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/login",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "login"
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Customer login succeeds\", function () {",
+              "  pm.response.to.have.status(200);",
+              "  const body = pm.response.json();",
+              "  pm.expect(body.role).to.eql(\"customer\");",
+              "  pm.expect(body.token).to.be.a(\"string\").and.not.empty;",
+              "  pm.collectionVariables.set(\"customerToken\", body.token);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Pick Route - Customer Forbidden",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{customerToken}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/api/orders/pick-route/{{orderId}}",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "orders",
+            "pick-route",
+            "{{orderId}}"
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Customer is forbidden from the warehouse pick route\", function () {",
+              "  pm.response.to.have.status(403);",
+              "  pm.expect(pm.response.json().detail).to.eql(\"Insufficient role permissions\");",
+              "  [\"managerToken\", \"cashierToken\", \"warehouseToken\", \"customerToken\", \"orderId\"]",
+              "    .forEach(function (key) { pm.collectionVariables.set(key, \"\"); });",
+              "});"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}
