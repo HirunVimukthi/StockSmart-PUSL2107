@@ -127,6 +127,17 @@
           ]
         }
       },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.response.to.have.status(403);"
+            ]
+          }
+        }
+      ],
       "response": []
     },
     {
@@ -234,7 +245,7 @@
   "variable": [
     {
       "key": "baseUrl",
-      "value": "http://127.0.0.1:8000"
+      "value": "http://127.0.0.1:8001"
     },
     {
       "key": "managerToken",

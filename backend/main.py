@@ -601,11 +601,17 @@ def update_order_status(
     order_id: int,
     request: OrderStatusRequest,
     db: sqlite3.Connection = Depends(get_db),
-    user=Depends(require_roles("warehouse", "manager", "admin")),
+    user=Depends(require_roles("warehouse", "admin")),
 ):
-    order = db.execute("SELECT id FROM orders WHERE id=?", (order_id,)).fetchone()
+    order = db.execute(
+        "SELECT id, status FROM orders WHERE id=?", (order_id,)
+    ).fetchone()
     if order is None:
         raise HTTPException(status_code=404, detail="Order not found")
+
+    next_status = {"pending": "packed", "packed": "dispatched"}.get(order["status"])
+    if request.status != next_status:
+        raise HTTPException(status_code=400, detail="Invalid order status transition")
 
     db.execute(
         "UPDATE orders SET status=? WHERE id=?",
@@ -619,7 +625,7 @@ def update_order_status(
 def pick_route(
     order_id: int,
     db: sqlite3.Connection = Depends(get_db),
-    user=Depends(require_roles("admin", "manager", "warehouse")),
+    user=Depends(require_roles("admin", "warehouse")),
 ):
     order = db.execute("SELECT * FROM orders WHERE id=?", (order_id,)).fetchone()
     if not order:
