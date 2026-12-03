@@ -303,9 +303,33 @@ def toggle_user_lock(
 
 
 @app.get("/api/products")
-def list_products(db: sqlite3.Connection = Depends(get_db)):
-    rows = db.execute("SELECT * FROM products ORDER BY category, name").fetchall()
-    return [dict(row) for row in rows]
+def list_products(
+    search: Optional[str] = None,
+    category: Optional[str] = None,
+    db: sqlite3.Connection = Depends(get_db),
+):
+    conditions = []
+    parameters = []
+    if search and search.strip():
+        search_pattern = f"%{search.strip().lower()}%"
+        conditions.append("(LOWER(name) LIKE ? OR LOWER(sku) LIKE ?)")
+        parameters.extend((search_pattern, search_pattern))
+    if category and category.strip():
+        conditions.append("LOWER(category) = ?")
+        parameters.append(category.strip().lower())
+
+    query = "SELECT * FROM products"
+    if conditions:
+        query += " WHERE " + " AND ".join(conditions)
+    query += " ORDER BY category, name"
+    rows = db.execute(query, parameters).fetchall()
+    return [
+        {
+            **dict(row),
+            "low_stock": row["stock_qty"] < row["reorder_threshold"],
+        }
+        for row in rows
+    ]
 
 
 @app.get("/api/suppliers")
@@ -373,37 +397,66 @@ def checkout(
     if not request.items:
         raise HTTPException(status_code=400, detail="Checkout must contain at least one item")
 
-    total = 0.0
-    checked_items = []
-    for item in request.items:
-        product = db.execute("SELECT * FROM products WHERE sku=?", (item.sku.upper(),)).fetchone()
-        if not product:
-            raise HTTPException(status_code=404, detail=f"Unknown SKU: {item.sku}")
-        if product["stock_qty"] < item.quantity:
-            raise HTTPException(status_code=400, detail=f"Insufficient stock for {item.sku}")
-        total += product["unit_price"] * item.quantity
-        checked_items.append((product, item.quantity))
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        total = 0.0
+        checked_items = []
+        products_by_sku = {}
+        quantities_by_sku = {}
+        for item in request.items:
+            sku = item.sku.upper()
+            product = products_by_sku.get(sku)
+            if product is None:
+                product = db.execute(
+                    "SELECT * FROM products WHERE sku=?", (sku,)
+                ).fetchone()
+                if not product:
+                    raise HTTPException(status_code=404, detail=f"Unknown SKU: {item.sku}")
+                products_by_sku[sku] = product
+            checked_items.append((product, item.quantity))
+            quantities_by_sku[sku] = quantities_by_sku.get(sku, 0) + item.quantity
+            total += product["unit_price"] * item.quantity
 
-    cursor = db.execute(
-        "INSERT INTO orders (customer_id, order_type, status, total_amount) VALUES (?, 'sale', 'paid', ?)",
-        (request.customer_id, total),
-    )
-    order_id = cursor.lastrowid
+        for sku, quantity in quantities_by_sku.items():
+            product = products_by_sku[sku]
+            if product["stock_qty"] < quantity:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Insufficient stock for {sku}",
+                )
 
-    for product, quantity in checked_items:
-        db.execute(
-            "INSERT INTO order_items (order_id, sku, quantity) VALUES (?, ?, ?)",
-            (order_id, product["sku"], quantity),
+        cursor = db.execute(
+            "INSERT INTO orders (customer_id, order_type, status, total_amount) VALUES (?, 'sale', 'paid', ?)",
+            (request.customer_id, total),
         )
-        new_stock = product["stock_qty"] - quantity
-        db.execute("UPDATE products SET stock_qty=? WHERE sku=?", (new_stock, product["sku"]))
-        db.execute(
-            "INSERT INTO audit_logs (user_id, action, sku, qty_change, flagged_anomaly) VALUES (?, 'pos checkout', ?, ?, 0)",
-            (user["id"], product["sku"], -quantity),
-        )
-        if new_stock < product["reorder_threshold"]:
-            supplier = db.execute("SELECT id FROM suppliers ORDER BY id LIMIT 1").fetchone()
-            if supplier:
+        order_id = cursor.lastrowid
+
+        for product, quantity in checked_items:
+            db.execute(
+                "INSERT INTO order_items (order_id, sku, quantity) VALUES (?, ?, ?)",
+                (order_id, product["sku"], quantity),
+            )
+            db.execute(
+                "INSERT INTO audit_logs (user_id, action, sku, qty_change, flagged_anomaly) VALUES (?, 'pos checkout', ?, ?, 0)",
+                (user["id"], product["sku"], -quantity),
+            )
+
+        for sku, quantity in quantities_by_sku.items():
+            product = products_by_sku[sku]
+            new_stock = product["stock_qty"] - quantity
+            db.execute(
+                "UPDATE products SET stock_qty=? WHERE sku=?",
+                (new_stock, sku),
+            )
+            if new_stock < product["reorder_threshold"]:
+                supplier = db.execute(
+                    "SELECT id FROM suppliers ORDER BY id LIMIT 1"
+                ).fetchone()
+                if not supplier:
+                    raise HTTPException(
+                        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                        detail="No supplier is available to create a purchase quote",
+                    )
                 db.execute(
                     """
                     INSERT INTO purchase_quotes (sku, supplier_id, requested_qty, status)
@@ -414,13 +467,13 @@ def checkout(
                     )
                     """,
                     (
-                        product["sku"],
+                        sku,
                         supplier["id"],
                         max(product["reorder_threshold"] * 2 - new_stock, 1),
-                        product["sku"],
+                        sku,
                     ),
                 )
-    db.commit()
+
     return {"order_id": order_id, "status": "paid", "total_amount": round(total, 2)}
 
 
@@ -481,7 +534,7 @@ def list_quotes(
         """
         SELECT q.*, s.name AS supplier_name
         FROM purchase_quotes q
-        JOIN suppliers s ON s.id=q.supplier_id
+        LEFT JOIN suppliers s ON s.id=q.supplier_id
         ORDER BY q.created_at DESC, q.id DESC
         """
     ).fetchall()
@@ -494,15 +547,32 @@ def approve_quote(
     db: sqlite3.Connection = Depends(get_db),
     user=Depends(require_roles("admin", "manager")),
 ):
-    quote = db.execute("SELECT * FROM purchase_quotes WHERE id=?", (quote_id,)).fetchone()
-    if not quote:
-        raise HTTPException(status_code=404, detail="Quote not found")
-    db.execute("UPDATE purchase_quotes SET status='approved' WHERE id=?", (quote_id,))
-    db.execute(
-        "INSERT INTO audit_logs (user_id, action, sku, qty_change, flagged_anomaly) VALUES (?, 'purchase quote approved', ?, 0, 0)",
-        (user["id"], quote["sku"]),
-    )
-    db.commit()
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        quote = db.execute(
+            "SELECT * FROM purchase_quotes WHERE id=?", (quote_id,)
+        ).fetchone()
+        if not quote:
+            raise HTTPException(status_code=404, detail="Quote not found")
+        if quote["status"] == "approved":
+            return {"id": quote_id, "status": "approved"}
+        if quote["status"] != "pending":
+            raise HTTPException(status_code=409, detail="Quote cannot be approved")
+
+        updated = db.execute(
+            "UPDATE products SET stock_qty=stock_qty + ? WHERE sku=?",
+            (quote["requested_qty"], quote["sku"]),
+        )
+        if updated.rowcount == 0:
+            raise HTTPException(status_code=404, detail="Quoted product not found")
+        db.execute(
+            "UPDATE purchase_quotes SET status='approved' WHERE id=?",
+            (quote_id,),
+        )
+        db.execute(
+            "INSERT INTO audit_logs (user_id, action, sku, qty_change, flagged_anomaly) VALUES (?, 'purchase quote approved', ?, ?, 0)",
+            (user["id"], quote["sku"], quote["requested_qty"]),
+        )
     return {"id": quote_id, "status": "approved"}
 
 
