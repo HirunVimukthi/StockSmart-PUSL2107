@@ -15,6 +15,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jose import JWTError, jwt
 from pydantic import BaseModel, Field
 
+from ai_engine.anomaly import is_stock_reduction_anomaly
 from ai_engine.forecast import predict_next_7_days
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -374,34 +375,42 @@ def add_or_update_product(
     db: sqlite3.Connection = Depends(get_db),
     user=Depends(require_roles("admin", "manager")),
 ):
-    db.execute(
-        """
-        INSERT INTO products (sku, name, category, stock_qty, reorder_threshold, shelf_location, unit_price)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(sku) DO UPDATE SET
-            name=excluded.name,
-            category=excluded.category,
-            stock_qty=excluded.stock_qty,
-            reorder_threshold=excluded.reorder_threshold,
-            shelf_location=excluded.shelf_location,
-            unit_price=excluded.unit_price
-        """,
-        (
-            product.sku.upper(),
-            product.name,
-            product.category,
-            product.stock_qty,
-            product.reorder_threshold,
-            product.shelf_location.upper(),
-            product.unit_price,
-        ),
+    sku = product.sku.upper()
+    existing = db.execute(
+        "SELECT stock_qty FROM products WHERE sku=?",
+        (sku,),
+    ).fetchone()
+    qty_change = (
+        product.stock_qty - existing["stock_qty"] if existing is not None else 0
     )
-    db.commit()
-    db.execute(
-        "INSERT INTO audit_logs (user_id, action, sku, qty_change, flagged_anomaly) VALUES (?, ?, ?, 0, 0)",
-        (user["id"], "product upsert", product.sku.upper()),
-    )
-    db.commit()
+    flagged = is_stock_reduction_anomaly(qty_change)
+    with db:
+        db.execute(
+            """
+            INSERT INTO products (sku, name, category, stock_qty, reorder_threshold, shelf_location, unit_price)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(sku) DO UPDATE SET
+                name=excluded.name,
+                category=excluded.category,
+                stock_qty=excluded.stock_qty,
+                reorder_threshold=excluded.reorder_threshold,
+                shelf_location=excluded.shelf_location,
+                unit_price=excluded.unit_price
+            """,
+            (
+                sku,
+                product.name,
+                product.category,
+                product.stock_qty,
+                product.reorder_threshold,
+                product.shelf_location.upper(),
+                product.unit_price,
+            ),
+        )
+        db.execute(
+            "INSERT INTO audit_logs (user_id, action, sku, qty_change, flagged_anomaly) VALUES (?, ?, ?, ?, ?)",
+            (user["id"], "product upsert", sku, qty_change, int(flagged)),
+        )
     return {"success": True, "sku": product.sku.upper()}
 
 
@@ -453,17 +462,25 @@ def checkout(
                 "INSERT INTO order_items (order_id, sku, quantity) VALUES (?, ?, ?)",
                 (order_id, product["sku"], quantity),
             )
-            db.execute(
-                "INSERT INTO audit_logs (user_id, action, sku, qty_change, flagged_anomaly) VALUES (?, 'pos checkout', ?, ?, 0)",
-                (user["id"], product["sku"], -quantity),
-            )
-
         for sku, quantity in quantities_by_sku.items():
             product = products_by_sku[sku]
             new_stock = product["stock_qty"] - quantity
             db.execute(
                 "UPDATE products SET stock_qty=? WHERE sku=?",
                 (new_stock, sku),
+            )
+            db.execute(
+                """
+                INSERT INTO audit_logs
+                    (user_id, action, sku, qty_change, flagged_anomaly)
+                VALUES (?, 'pos checkout', ?, ?, ?)
+                """,
+                (
+                    user["id"],
+                    sku,
+                    -quantity,
+                    int(is_stock_reduction_anomaly(-quantity)),
+                ),
             )
             if new_stock < product["reorder_threshold"]:
                 supplier = db.execute(
@@ -565,9 +582,14 @@ def create_online_order(
                 """
                 INSERT INTO audit_logs
                     (user_id, action, sku, qty_change, flagged_anomaly)
-                VALUES (?, 'online order', ?, ?, 0)
+                VALUES (?, 'online order', ?, ?, ?)
                 """,
-                (user["id"], sku, -quantity),
+                (
+                    user["id"],
+                    sku,
+                    -quantity,
+                    int(is_stock_reduction_anomaly(-quantity)),
+                ),
             )
 
             if new_stock < product["reorder_threshold"]:
@@ -675,7 +697,7 @@ def adjust_stock(
     new_stock = product["stock_qty"] + adjustment.qty_change
     if new_stock < 0:
         raise HTTPException(status_code=400, detail="Stock cannot be negative")
-    flagged = adjustment.qty_change < -20
+    flagged = is_stock_reduction_anomaly(adjustment.qty_change)
     db.execute("UPDATE products SET stock_qty=? WHERE sku=?", (new_stock, adjustment.sku.upper()))
     db.execute(
         "INSERT INTO audit_logs (user_id, action, sku, qty_change, flagged_anomaly) VALUES (?, ?, ?, ?, ?)",
