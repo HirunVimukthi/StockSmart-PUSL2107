@@ -15,6 +15,8 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jose import JWTError, jwt
 from pydantic import BaseModel, Field
 
+from ai_engine.forecast import predict_next_7_days
+
 ROOT = Path(__file__).resolve().parent.parent
 DATABASE = ROOT / "stocksmart.db"
 SCHEMA = ROOT / "database" / "schema.sql"
@@ -257,6 +259,11 @@ def require_roles(*allowed_roles: str):
 @app.get("/api/health")
 def health():
     return {"status": "ok", "service": "StockSmart"}
+
+
+@app.get("/api/forecast")
+def demand_forecast():
+    return predict_next_7_days()
 
 
 @app.post("/api/login")

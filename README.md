@@ -56,16 +56,19 @@ The backend executes `database/schema.sql` automatically when imported. Supplier
 
 ## Demand forecasting
 
-The forecasting script creates sample historical sales data on its first run and prints a 7-day prediction for every SKU:
+`ai_engine/sample_sales.csv` contains 60 consecutive days of sample sales for every seeded SKU. The forecasting script fits a Scikit-Learn model and prints daily demand predictions for the next 7 days for every SKU:
 
 ```powershell
 py ai_engine/forecast.py
 ```
 
+The same forecasts are available from `GET /api/forecast`.
+
 ## Key API examples
 
 - `POST /api/login`
 - `GET /api/products`
+- `GET /api/forecast`
 - `POST /api/pos/checkout`
 - `GET /api/orders/pick-route/{order_id}`
 - `POST /api/stock/adjust`
