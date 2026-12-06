@@ -1,6 +1,7 @@
 
 """Generate 7-day per-SKU demand forecasts using historical sales data."""
 
+from datetime import date
 from pathlib import Path
 
 import pandas as pd
@@ -17,6 +18,14 @@ def predict_next_7_days():
     sales["day_index"] = (
         sales["date"] - sales["date"].min()
     ).dt.days
+    sales["is_weekend"] = sales["is_weekend"].astype(int)
+    sales = pd.get_dummies(sales, columns=["day_of_week"], dtype=int)
+    feature_columns = [
+        "day_index",
+        "is_weekend",
+        "rainfall_mm",
+        *[column for column in sales if column.startswith("day_of_week_")],
+    ]
 
     forecasts = {}
 
@@ -24,17 +33,22 @@ def predict_next_7_days():
         sku_sales = sku_sales.sort_values("date")
 
         model = LinearRegression()
+        model.fit(sku_sales[feature_columns], sku_sales["units_sold"])
 
-        model.fit(
-            sku_sales[["day_index"]],
-            sku_sales["units_sold"]
-        )
-
-        start = sku_sales["day_index"].max() + 1
-
+        future_dates = pd.date_range(start=date.today(), periods=7)
         future_days = pd.DataFrame({
-            "day_index": range(start, start + 7)
+            "date": future_dates,
+            "day_index": (future_dates - sales["date"].min()).days,
+            "is_weekend": (future_dates.day_of_week >= 5).astype(int),
+            "rainfall_mm": sku_sales["rainfall_mm"].mean(),
         })
+        future_days = future_days.join(
+            pd.get_dummies(
+                future_days["date"].dt.day_name(),
+                prefix="day_of_week",
+                dtype=int,
+            )
+        ).reindex(columns=feature_columns, fill_value=0)
 
         predicted = (
             model.predict(future_days)
