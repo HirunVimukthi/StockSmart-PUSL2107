@@ -263,7 +263,7 @@ def health():
 
 
 @app.get("/api/forecast")
-def demand_forecast():
+def demand_forecast(user=Depends(require_roles("admin", "manager"))):
     return predict_next_7_days()
 
 
