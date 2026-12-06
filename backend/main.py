@@ -55,7 +55,7 @@ def decrypt_supplier_value(value: Optional[str]) -> Optional[str]:
 
 
 def get_db():
-    connection = sqlite3.connect(DATABASE)
+    connection = sqlite3.connect(DATABASE, check_same_thread=False, timeout=15.0)
     connection.row_factory = sqlite3.Row
     connection.execute("PRAGMA foreign_keys = ON")
     try:
