@@ -13,7 +13,12 @@ DATA_FILE = ROOT / "sample_sales.csv"
 
 
 def predict_next_7_days():
-    sales = pd.read_csv(DATA_FILE, parse_dates=["date"])
+    try:
+        sales = pd.read_csv(DATA_FILE, parse_dates=["date"])
+    except (FileNotFoundError, pd.errors.EmptyDataError):
+        return {}
+    if sales.empty:
+        return {}
 
     sales["day_index"] = (
         sales["date"] - sales["date"].min()

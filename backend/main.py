@@ -55,7 +55,7 @@ def decrypt_supplier_value(value: Optional[str]) -> Optional[str]:
 
 
 def get_db():
-    connection = sqlite3.connect(DATABASE)
+    connection = sqlite3.connect(DATABASE, check_same_thread=False, timeout=15.0)
     connection.row_factory = sqlite3.Row
     connection.execute("PRAGMA foreign_keys = ON")
     try:
@@ -67,6 +67,13 @@ def get_db():
 def init_database():
     DATABASE.parent.mkdir(parents=True, exist_ok=True)
     connection = sqlite3.connect(DATABASE)
+    try:
+        _populate_database(connection)
+    finally:
+        connection.close()
+
+
+def _populate_database(connection):
     connection.executescript(SCHEMA.read_text(encoding="utf-8"))
     accounts = {
         "admin@stocksmart.local": ("Alice Admin", "admin123", "admin"),
@@ -162,7 +169,6 @@ def init_database():
         """
     )
     connection.commit()
-    connection.close()
 
 
 init_database()
@@ -422,6 +428,13 @@ def checkout(
 ):
     if not request.items:
         raise HTTPException(status_code=400, detail="Checkout must contain at least one item")
+    if request.customer_id is not None:
+        customer = db.execute(
+            "SELECT id, role FROM users WHERE id=?",
+            (request.customer_id,),
+        ).fetchone()
+        if customer is None or customer["role"] != "customer":
+            raise HTTPException(status_code=400, detail="Invalid customer_id")
 
     with db:
         db.execute("BEGIN IMMEDIATE")
