@@ -1,12 +1,28 @@
 <!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>StockSmart Manager</title><link rel="stylesheet" href="style.css"></head><body>
 <header class="topbar"><div class="brand">StockSmart</div><div><span>Manager</span><button class="secondary" onclick="logout()">Logout</button></div></header>
 <main class="container"><h1>Manager Dashboard</h1>
-<section class="panel"><h2>Quotes</h2><div id="quotes">Loading...</div></section><section class="panel"><h2>Inventory</h2><div id="products"></div></section></main>
+<section class="panel"><h2>Quotes</h2><div id="quotes">Loading...</div></section><section class="panel"><h2>7-day AI demand forecast</h2><div id="forecast">Loading...</div></section>
+<section class="panel"><h2>Inventory</h2><div id="products">Loading...</div></section></main>
 <script src="api.js"></script><script>
 requireRole(["manager"]);
-Promise.all([api("/api/quotes"),api("/api/products")]).then(([quotes,products])=>{
+async function loadManagerData(){
+ try {
+const [quotes,products]=await Promise.all([api("/api/quotes"),api("/api/products")]);
 document.getElementById("quotes").innerHTML=quotes.map(q=>`<p>${q.sku} • ${q.requested_qty} units • ${q.status} ${q.status==="pending"?`<button onclick="approve(${q.id})">Approve</button>`:""}`).join("");
-document.getElementById("products").innerHTML=`<table><tr><th>SKU</th><th>Product</th><th>Stock</th><th>Location</th></tr>${products.map(p=>`<tr><td>${p.sku}</td><td>${p.name}</td><td>${p.stock_qty}</td><td>${p.shelf_location}</td></tr>`).join("")}</table>`;
-});
-async function approve(id){await api(`/api/quotes/${id}/approve`,{method:"POST"});location.reload();}
+document.getElementById("products").innerHTML=`<table><tr><th>SKU</th><th>Product</th><th>Stock</th><th>Reorder at</th><th>Status</th><th>Location</th></tr>${products.map(p=>`<tr><td>${p.sku}</td><td>${p.name}</td><td>${p.stock_qty}</td><td>${p.reorder_threshold}</td><td>${p.low_stock?"⚠️ Low stock":"✅ OK"}</td><td>${p.shelf_location}</td></tr>`).join("")}</table>`;
+ } catch(err) {
+  document.getElementById("quotes").textContent="Unable to load quotes: "+err.message;
+  document.getElementById("products").textContent="Unable to load products: "+err.message;
+ }
+}
+loadManagerData();
+async function approve(id){
+ try { await api(`/api/quotes/${id}/approve`,{method:"POST"});location.reload(); }
+ catch(err){ alert(err.message); }
+}
+api("/api/forecast").then(f=>{
+  const days=[...Array(7)].map((_,i)=>{const d=new Date();d.setDate(d.getDate()+i);return d.toLocaleDateString(undefined,{weekday:"short",day:"numeric"});});
+  const rows=Object.entries(f);
+  document.getElementById("forecast").innerHTML=rows.length?`<table><tr><th>SKU</th>${days.map(d=>`<th>${d}</th>`).join("")}<th>7-day total</th></tr>${rows.map(([sku,v])=>`<tr><td>${sku}</td>${v.map(n=>`<td>${n}</td>`).join("")}<td><b>${v.reduce((a,b)=>a+b,0)}</b></td></tr>`).join("")}</table>`:"No forecast data";
+}).catch(e=>document.getElementById("forecast").textContent="Forecast unavailable: "+e.message);
 </script></body></html>
