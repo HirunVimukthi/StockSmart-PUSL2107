@@ -15,9 +15,10 @@ Promise.all([api("/api/security/alerts"),api("/api/quotes"),api("/api/products")
 
 async function approve(id){await api(`/api/quotes/${id}/approve`,{method:"POST"});location.reload();}
 async function loadUsers(){
-  const users = await api("/api/admin/users");
-  const me = Number(localStorage.getItem("stocksmart_user_id"));
-  document.getElementById("users").innerHTML = `<table>
+  try {
+    const users = await api("/api/admin/users");
+    const me = Number(localStorage.getItem("stocksmart_user_id"));
+    document.getElementById("users").innerHTML = `<table>
     <tr><th>ID</th><th>Email</th><th>Role</th><th>Status</th><th>Action</th></tr>
     ${users.map(u => `<tr>
       <td>${u.id}</td><td>${u.email}</td><td>${u.role}</td>
@@ -25,10 +26,17 @@ async function loadUsers(){
       <td>${u.id === me ? "(you)" : `<button onclick="toggleLock(${u.id})">${u.is_locked ? "Unlock" : "Lock"}</button>`}</td>
     </tr>`).join("")}
   </table>`;
+  } catch(e) {
+    document.getElementById("users").textContent = "Unable to load users: " + e.message;
+  }
 }
 async function toggleLock(id){
-  try { await api(`/api/admin/users/${id}/toggle-lock`, {method:"POST"}); loadUsers(); }
-  catch(e){ alert(e.message); }
+  try {
+    await api(`/api/admin/users/${id}/toggle-lock`, {method:"POST"});
+    await loadUsers();
+  } catch(e) {
+    document.getElementById("users").textContent = "Unable to update user: " + e.message;
+  }
 }
-loadUsers().catch(e => document.getElementById("users").textContent = e.message);
+loadUsers();
 </script></body></html>
