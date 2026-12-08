@@ -67,6 +67,5 @@ flowchart LR
   `localStorage`. Backend role checks protect the applicable routes.
 - The AI helpers are Python modules called inside the backend, not separate
   HTTP services. Forecast input comes from `ai_engine/sample_sales.csv`.
-- The frontend API helper targets port `8001`. The README's default Uvicorn
-  command serves on port `8000`; the two ports must be aligned when running
-  locally.
+- Both the FastAPI backend (`uvicorn backend.main:app --reload --port 8001`)
+  and `frontend/api.js` are aligned on port `8001` for local development.
