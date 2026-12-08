@@ -1,7 +1,242 @@
-<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>StockSmart Store</title><link rel="stylesheet" href="style.css"></head><body>
-<header class="topbar"><div class="brand">StockSmart Store</div><div><span>Customer</span><button class="secondary" onclick="logout()">Logout</button></div></header>
-<main class="container"><h1>Products</h1><div class="grid" id="products"></div></main>
-<script src="api.js"></script><script>
-requireRole(["customer"]);
-api("/api/products").then(products=>{document.getElementById("products").innerHTML=products.map(p=>`<article class="card"><h3>${p.name}</h3><p>${p.category}</p><strong>$${p.unit_price.toFixed(2)}</strong><p>${p.stock_qty>0?"In stock":"Out of stock"}</p></article>`).join("")}).catch(e=>alert(e.message));
-</script></body></html>
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>StockSmart Store</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body class="store-page">
+  <header class="topbar">
+    <div class="brand">StockSmart Store</div>
+    <div><span>Customer</span><button class="secondary" onclick="logout()">Logout</button></div>
+  </header>
+  <main class="container store-container">
+    <h1>Products</h1>
+    <p id="message" class="status" role="status" aria-live="polite"></p>
+    <div class="store-layout">
+      <section class="panel" aria-labelledby="products-heading">
+        <h2 id="products-heading">Available products</h2>
+        <div id="products" class="store-products">
+          <p>Loading products...</p>
+        </div>
+      </section>
+      <aside class="panel" aria-labelledby="cart-heading">
+        <h2 id="cart-heading">Your cart</h2>
+        <div id="cart">
+          <p class="store-cart-empty">Your cart is empty.</p>
+        </div>
+        <dl class="store-totals">
+          <div>
+            <dt>Subtotal</dt>
+            <dd>$<span id="subtotal">0.00</span></dd>
+          </div>
+          <div class="store-grand-total">
+            <dt>Total</dt>
+            <dd>$<span id="total">0.00</span></dd>
+          </div>
+        </dl>
+        <button id="place-order-button" type="button" disabled>Place order</button>
+      </aside>
+    </div>
+  </main>
+  <script src="api.js"></script>
+  <script>
+    requireRole(["customer"]);
+
+    const productsElement = document.getElementById("products");
+    const cartElement = document.getElementById("cart");
+    const subtotalElement = document.getElementById("subtotal");
+    const totalElement = document.getElementById("total");
+    const messageElement = document.getElementById("message");
+    const placeOrderButton = document.getElementById("place-order-button");
+    let products = [];
+    let cart = [];
+    let orderInProgress = false;
+
+    function formatMoney(cents) {
+      return (cents / 100).toFixed(2);
+    }
+
+    function showMessage(message, type = "status") {
+      messageElement.textContent = message;
+      messageElement.className = type === "error" ? "status alert" : type === "success" ? "status badge" : "status";
+    }
+
+    async function loadProducts() {
+      try {
+        products = await api("/api/products");
+        renderProducts();
+      } catch (error) {
+        productsElement.textContent = "Unable to load products.";
+        showMessage(error.message, "error");
+      }
+    }
+
+    function renderProducts() {
+      productsElement.replaceChildren();
+      if (!products.length) {
+        productsElement.textContent = "No products available.";
+        return;
+      }
+
+      products.forEach(product => {
+        const card = document.createElement("article");
+        card.className = "card store-product";
+
+        const name = document.createElement("h3");
+        name.textContent = product.name;
+        const sku = document.createElement("p");
+        sku.textContent = `SKU: ${product.sku}`;
+        const category = document.createElement("p");
+        category.className = "store-product-category";
+        category.textContent = product.category;
+        const price = document.createElement("p");
+        price.className = "store-product-price";
+        price.textContent = `$${formatMoney(Math.round(Number(product.unit_price) * 100))}`;
+        const stock = document.createElement("p");
+        stock.className = product.stock_qty > 0 ? "store-stock-available" : "store-stock-unavailable";
+        stock.textContent = product.stock_qty > 0 ? `${product.stock_qty} in stock` : "Out of stock";
+
+        const quantityInCart = cart.find(item => item.sku === product.sku)?.quantity || 0;
+        const addButton = document.createElement("button");
+        addButton.type = "button";
+        addButton.textContent = product.stock_qty > quantityInCart ? "Add to cart" : "Out of stock";
+        addButton.disabled = orderInProgress || product.stock_qty <= quantityInCart;
+        addButton.addEventListener("click", () => addToCart(product.sku));
+
+        card.append(name, sku, category, price, stock, addButton);
+        productsElement.append(card);
+      });
+    }
+
+    function addToCart(sku) {
+      const product = products.find(item => item.sku === sku);
+      if (!product || product.stock_qty < 1) return;
+
+      const item = cart.find(entry => entry.sku === sku);
+      if (item) {
+        if (item.quantity >= product.stock_qty) return;
+        item.quantity += 1;
+      } else {
+        cart.push({ sku, quantity: 1 });
+      }
+
+      renderCart();
+      renderProducts();
+    }
+
+    function changeQuantity(sku, quantity) {
+      const item = cart.find(entry => entry.sku === sku);
+      const product = products.find(entry => entry.sku === sku);
+      if (!item || !product) return;
+
+      if (quantity <= 0) {
+        cart = cart.filter(entry => entry.sku !== sku);
+      } else if (quantity <= product.stock_qty) {
+        item.quantity = quantity;
+      }
+
+      renderCart();
+      renderProducts();
+    }
+
+    function renderCart() {
+      cartElement.replaceChildren();
+      let subtotalCents = 0;
+
+      if (!cart.length) {
+        const emptyMessage = document.createElement("p");
+        emptyMessage.className = "store-cart-empty";
+        emptyMessage.textContent = "Your cart is empty.";
+        cartElement.append(emptyMessage);
+      } else {
+        cart.forEach(item => {
+          const product = products.find(entry => entry.sku === item.sku);
+          if (!product) return;
+
+          const unitPriceCents = Math.round(Number(product.unit_price) * 100);
+          const lineTotalCents = unitPriceCents * item.quantity;
+          subtotalCents += lineTotalCents;
+
+          const card = document.createElement("article");
+          card.className = "card store-cart-item";
+          const name = document.createElement("strong");
+          name.textContent = product.name;
+          const details = document.createElement("p");
+          details.textContent = `$${formatMoney(unitPriceCents)} × ${item.quantity} = $${formatMoney(lineTotalCents)}`;
+          const controls = document.createElement("div");
+          controls.className = "store-quantity-controls";
+
+          const decreaseButton = document.createElement("button");
+          decreaseButton.type = "button";
+          decreaseButton.className = "secondary";
+          decreaseButton.textContent = "−";
+          decreaseButton.disabled = orderInProgress;
+          decreaseButton.setAttribute("aria-label", `Decrease ${product.name} quantity`);
+          decreaseButton.addEventListener("click", () => changeQuantity(item.sku, item.quantity - 1));
+
+          const quantity = document.createElement("span");
+          quantity.textContent = String(item.quantity);
+          quantity.setAttribute("aria-label", `Quantity ${item.quantity}`);
+
+          const increaseButton = document.createElement("button");
+          increaseButton.type = "button";
+          increaseButton.textContent = "+";
+          increaseButton.disabled = orderInProgress || item.quantity >= product.stock_qty;
+          increaseButton.setAttribute("aria-label", `Increase ${product.name} quantity`);
+          increaseButton.addEventListener("click", () => changeQuantity(item.sku, item.quantity + 1));
+
+          const removeButton = document.createElement("button");
+          removeButton.type = "button";
+          removeButton.className = "danger";
+          removeButton.textContent = "Remove";
+          removeButton.disabled = orderInProgress;
+          removeButton.addEventListener("click", () => changeQuantity(item.sku, 0));
+
+          controls.append(decreaseButton, quantity, increaseButton, removeButton);
+          card.append(name, details, controls);
+          cartElement.append(card);
+        });
+      }
+
+      subtotalElement.textContent = formatMoney(subtotalCents);
+      totalElement.textContent = formatMoney(subtotalCents);
+      placeOrderButton.disabled = cart.length === 0 || orderInProgress;
+    }
+
+    async function placeOrder() {
+      if (!cart.length || orderInProgress) return;
+
+      const itemsToOrder = cart.map(item => ({ sku: item.sku, quantity: item.quantity }));
+      orderInProgress = true;
+      renderCart();
+      renderProducts();
+      showMessage("Submitting your order...");
+
+      try {
+        const result = await api("/api/orders", {
+          method: "POST",
+          body: JSON.stringify({ items: itemsToOrder })
+        });
+
+        cart = [];
+        products = products.map(product => {
+          const orderedItem = itemsToOrder.find(item => item.sku === product.sku);
+          return orderedItem ? { ...product, stock_qty: product.stock_qty - orderedItem.quantity } : product;
+        });
+        showMessage(`Order #${result.order_id} placed. Status: ${result.status}. Total: $${Number(result.total_amount).toFixed(2)}.`, "success");
+      } catch (error) {
+        showMessage(error.message, "error");
+      } finally {
+        orderInProgress = false;
+        renderCart();
+        renderProducts();
+      }
+    }
+
+    placeOrderButton.addEventListener("click", placeOrder);
+    loadProducts();
+  </script>
+</body>
+</html>
