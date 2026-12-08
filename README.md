@@ -29,7 +29,7 @@ StockSmart is a starter enterprise inventory, POS, purchasing, and audit applica
 4. Start the API:
 
    ```powershell
-   py -m uvicorn backend.main:app --reload
+   py -m uvicorn backend.main:app --reload --port 8001
    ```
 
    The API documentation is available at `http://127.0.0.1:8000/docs`.
